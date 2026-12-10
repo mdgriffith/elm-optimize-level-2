@@ -134,6 +134,29 @@ const isTopLevelScope = (path: ts.Node[]) => {
   return funcExpCount === 1 && funcDeclCount === 0;
 };
 
+/**
+ * When a call fully applies a function that returns an `F<n>` wrapper, either
+ * directly or by completing an earlier partial application, returns `n`, the
+ * arity of the returned wrapper. Otherwise returns `undefined`.
+ */
+const arityOfReturnedWrapper = (
+  appliedArgCount: number,
+  wrapperFunc: FunctionInfoThatReturnsWrappedFunc | undefined,
+  partialApplication: PartialApplication | undefined
+): number | undefined => {
+  if (wrapperFunc && appliedArgCount === wrapperFunc.arity) {
+    return wrapperFunc.resultArity;
+  }
+  if (
+    partialApplication?.funcReturnsWrapper &&
+    partialApplication.appliedArgs.length + appliedArgCount ===
+      partialApplication.split.arity
+  ) {
+    return partialApplication.funcReturnsWrapper.resultArity;
+  }
+  return undefined;
+};
+
 const createSplitterVisitor = (
   { splits, partialApplications, functionsThatWrapFunctions }: InlineContext,
   context: ts.TransformationContext,
@@ -341,41 +364,34 @@ const createSplitterVisitor = (
             const wrapperFunc = functionsThatWrapFunctions.get(funcName);
 
             // that means that result is another function wrapped in F(n)
-            if (
-              (wrapperFunc && appliedArgsNodes.length === wrapperFunc.arity) ||
-              (partialApplication &&
-                partialApplication.funcReturnsWrapper &&
-                partialApplication.appliedArgs.length +
-                  appliedArgsNodes.length ===
-                  partialApplication.split.arity)
-            ) {
+            const resultArity = arityOfReturnedWrapper(
+              appliedArgsNodes.length,
+              wrapperFunc,
+              partialApplication
+            );
+
+            if (resultArity !== undefined) {
               const rawFunName = deriveRawLambdaName(node.name.text);
 
               splits.set(node.name.text, {
-                arity:
-                  wrapperFunc?.resultArity ??
-                  partialApplication?.funcReturnsWrapper?.resultArity ??
-                  0,
+                arity: resultArity,
                 rawLambdaName: rawFunName,
                 type: 'returned_wrapper',
               });
-
-              // console.log('!!', node.name.text);
 
               // var f = A2(g, a,b);  where g returns F2
               // splits into
               // var f = A2(g, a,b);
               // var f_fn = f.f;
-              let inner_fn_name = 'f'
-
-
-              // arityBasedFunctionNames
-              // Normally the internal function is stored at `.f`
+              //
+              // Normally the internal function is stored at `.f`.
               // However, when using fastCurriedFns, the internal function is stored at `.a{arity}`
-              if (arityBasedFunctionNames && partialApplication && partialApplication.funcReturnsWrapper && partialApplication.funcReturnsWrapper.resultArity != 1) {
-                inner_fn_name = 'a' + (partialApplication.funcReturnsWrapper.resultArity)
-              }
-                
+              // (the replacement F<n> wrappers have no `.f`).
+              // This applies whether `f` came from a direct call or a partial application.
+              const inner_fn_name =
+                arityBasedFunctionNames && resultArity > 1
+                  ? 'a' + resultArity
+                  : 'f';
 
               return [
                 node,
