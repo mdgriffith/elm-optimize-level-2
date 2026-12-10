@@ -35,6 +35,7 @@ suite =
         [ list
         , string
         , sha2
+        , pointFree
         ]
 
 
@@ -139,3 +140,52 @@ sha2 =
                 SHA256.toHex (SHA256.fromString "Input")
                     == "36ecb4f8669133ce744c21982ba4abe2ecd7086e1dc2226ccd6f266f3a5005f8"
         ]
+
+
+{-| https://github.com/mdgriffith/elm-optimize-level-2/issues/118
+
+Top-level values defined by calling a function that returns a lambda (point-free
+style) used to get `x_fn = x.f` emitted, which is `undefined` under
+`fastCurriedFns` and made every call to them throw.
+
+-}
+pointFree : Test
+pointFree =
+    describe "Point-free definitions"
+        [ test "tieBreakWith applied to all of its own arguments" <|
+            \_ ->
+                compareBoth ( 1, 2 ) ( 1, 3 )
+                    == LT
+        , test "single-argument call returning a 4-argument lambda" <|
+            \_ ->
+                sumDoubled 1 2 3 4
+                    == 20
+        ]
+
+
+tieBreakWith : (a -> a -> Order) -> (a -> a -> Order) -> a -> a -> Order
+tieBreakWith primary secondary =
+    \x y ->
+        case primary x y of
+            EQ ->
+                secondary x y
+
+            other ->
+                other
+
+
+compareBoth : ( Int, Int ) -> ( Int, Int ) -> Order
+compareBoth =
+    tieBreakWith
+        (\a b -> compare (Tuple.first a) (Tuple.first b))
+        (\a b -> compare (Tuple.second a) (Tuple.second b))
+
+
+scaledSum : Int -> Int -> Int -> Int -> Int -> Int
+scaledSum factor =
+    \a b c d -> factor * (a + b + c + d)
+
+
+sumDoubled : Int -> Int -> Int -> Int -> Int
+sumDoubled =
+    scaledSum 2
